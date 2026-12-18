@@ -89,6 +89,9 @@ const HARD_MAX = 6;              // km/h, Höchsttempo des Modells 3860
 const range = { min: 1, max: HARD_MAX };
 let unlockChar = null;           // Freischalt-Merkmal des Herstellers, falls vorhanden
 let unlockCode = null;           // Code, mit dem dieses Band die Steuerung freigibt
+let vendorTx = null;             // Schreibkanal des Herstellerdienstes 0xFFB0, falls vorhanden
+let vendorOn = false;            // Steuerung läuft über 0xFFB0 statt über FTMS
+let incline = 0;                 // zuletzt gemeldete Steigung, wird unverändert mitgeschickt
 let controlOk = null;            // null = wird geprüft, true = steuerbar, false = gesperrt
 let device, ctrl, connected = false, userDisconnect = false;
 let speed = 0, lastData = 0;     // gemessenes Tempo
@@ -132,7 +135,7 @@ async function pump() {
   pumping = true;
   while (queue.length) {
     const job = queue.shift();
-    job.resolve(await (job.raw ? sendUnlock(job.bytes) : transmit(job.bytes)));
+    job.resolve(await (job.raw === 'vendor' ? sendVendor(job.bytes) : job.raw ? sendUnlock(job.bytes) : transmit(job.bytes)));
   }
   pumping = false;
 }
@@ -149,6 +152,10 @@ async function transmit(bytes) {
   finally { clearTimeout(timer); pending = null; }
 }
 async function command(bytes, urgent = false) {
+  if (vendorOn) {
+    const frame = vendorFrame(bytes);
+    return frame ? enqueue(frame, urgent, 'vendor') : 1;
+  }
   let r = await enqueue(bytes, urgent);
   if (r === 5) {                     // Kontrolle fehlt: freischalten, anfordern, einmal wiederholen
     if (unlockCode && await enqueue(unlockCode, urgent, true) === -1) return -1;
@@ -158,6 +165,48 @@ async function command(bytes, urgent = false) {
   }
   return r;
 }
+
+// ---------- Herstellerkanal 0xFFB0 (Lijiujia/LJJ) ----------
+// Diese Bänder sperren FTMS dauerhaft und lassen sich nur hierüber steuern.
+// Protokoll dokumentiert von github.com/JordanNewell/hnk-treadmill-remote (MIT).
+const V_INIT = [0x88], V_READY = [0x07, 0, 0, 0, 0, 0x2C, 0x09], V_PAUSE = [0x05, 0, 0, 0, 0, 0x2A, 0x07];
+const belt = (inc, spd, cmd) => [0xFA, 0xEF, 0x11, 0, inc, 0, spd, cmd, (0x11 + inc + spd + cmd) & 255];
+function vendorFrame(b) {          // übersetzt unsere FTMS-Befehle
+  if (b[0] === 0x07) return belt(0, 0, 0xF3);
+  if (b[0] === 0x08) return b[1] === 2 ? V_PAUSE : belt(0, 0, 0xF4);
+  if (b[0] === 0x02) return belt(incline, Math.min(HARD_MAX * 10, Math.round((b[1] + b[2] * 256) / 10)), 0x11);
+  return null;
+}
+async function sendVendor(bytes) {
+  if (!connected || !vendorTx) return 0;
+  try {
+    log('→ FFB2 ' + bytes.map(b => b.toString(16).padStart(2, '0')).join(' '));
+    const data = new Uint8Array(bytes);
+    if (vendorTx.properties.writeWithoutResponse) await vendorTx.writeValueWithoutResponse(data);
+    else await vendorTx.writeValueWithResponse(data);
+    return 1;                      // nur "gesendet": ob es wirkt, zeigt das gemessene Tempo
+  } catch (e) { log('Sendefehler: ' + e.message); return 0; }
+}
+const seen = {};
+function onVendor(e) {
+  const v = e.target.value, t = v.byteLength > 2 && v.getUint8(0) === 0xFA ? v.getUint8(2) : -1;
+  if (t === 0x92 && v.byteLength > 6) incline = v.getUint8(4) <= 15 ? v.getUint8(4) : 0;
+  const s = hex(v), k = seen[t] ||= { n: 0 };
+  if (s !== k.last && (k.n < 5 || t === 0x91)) { log('← FFB1 ' + s); k.n++; }
+  k.last = s;
+}
+async function initVendor() {
+  vendorOn = true;
+  for (const [frame, wait] of [[V_INIT, 500], [V_READY, 300]]) {
+    let r;
+    do { r = await enqueue(frame, false, 'vendor'); await sleep(r === -1 ? 100 : wait); } while (r === -1 && connected);
+    if (r !== 1) return false;
+  }
+  return connected;
+}
+setInterval(() => {                // hält die Verbindung offen, nur bei stehendem Band
+  if (connected && vendorOn && controlOk && speed === 0 && !starting && !stopping) enqueue(V_READY, false, 'vendor');
+}, 45000);
 
 // ---------- Freischaltung ----------
 // Manche Bänder verweigern jede Steuerung, bis ein markenspezifischer Code an d18d2c10-… geht.
@@ -178,7 +227,7 @@ async function sendUnlock(bytes) {
 }
 // Fordert nur die Kontrolle an, bewegt das Band also nicht.
 async function obtainControl() {
-  controlOk = null; unlockCode = null; render();
+  controlOk = null; unlockCode = null; vendorOn = false; render();
   const known = store.get('unlock', null);
   const codes = [...UNLOCK_CODES].sort((a, b) => (b[0] === known) - (a[0] === known));
   const tries = [['ohne Code', null], ...(unlockChar ? codes : [])];
@@ -199,10 +248,20 @@ async function obtainControl() {
       return render();
     }
     log('Weiter gesperrt: ' + name);
+    if (i === 0 && vendorTx) {
+      if (await initVendor()) {
+        controlOk = true; log('Steuerung über Herstellerkanal FFB0'); render();
+        if (!store.get('stopOk', false)) msg('Neuer Steuerweg, noch nicht geprüft: STOPP zuerst NEBEN dem Band testen, Fernbedienung in der Hand.');
+        return;
+      }
+      if (!connected) return;
+      vendorOn = false;
+    }
   }
   if (!connected) return;
   controlOk = false; render();
-  msg('Das Laufband lässt keine Steuerung zu. START, Tempo und STOPP gehen NUR mit der Fernbedienung. Die Anzeige läuft trotzdem.');
+  msg('Das Laufband lässt keine Steuerung zu. START, Tempo und STOPP gehen NUR mit der Fernbedienung. Die Anzeige läuft trotzdem.' +
+    (vendorTx ? '' : ' Falls in der Geräteliste auch „LJJ-sports“ steht, verbinde dich damit.'));
 }
 function onControl(e) {
   const v = e.target.value; log('← Antwort ' + hex(v));
@@ -250,9 +309,11 @@ async function startBelt(my) {
   const n = Math.round(range.min * 100);
   const ways = [
     ['Start', [[0x07]]],
-    ['Reset + Start', [[0x01], [0x00], [0x07]]],
-    ['Tempo', [[0x02, n & 255, n >> 8]]],
-    ['Tempo + Start', [[0x07]]]
+    ...(vendorOn ? [] : [
+      ['Reset + Start', [[0x01], [0x00], [0x07]]],
+      ['Tempo', [[0x02, n & 255, n >> 8]]],
+      ['Tempo + Start', [[0x07]]]
+    ])
   ];
   for (const [name, steps] of ways) {
     log('Startversuch: ' + name);
@@ -313,7 +374,11 @@ async function stop() {
   }
   if (my !== token) return;
   stopping = false;
-  if (connected) { if (warned) msg(''); saveSession(); }
+  if (connected) {
+    if (moved && !warned) store.set('stopOk', true);
+    if (warned || moved) msg('');
+    saveSession();
+  }
   render();
 }
 
@@ -374,7 +439,7 @@ async function connect() {
   if (!navigator.bluetooth) return msg('Dieser Browser kann kein Bluetooth. Öffne die Seite in Chrome auf Android über eine https-Adresse.');
   try {
     device = await navigator.bluetooth.requestDevice({
-      filters: [{ namePrefix: 'LJJ' }, { services: [0x1826] }], optionalServices: [0x1826]
+      filters: [{ namePrefix: 'LJJ' }, { services: [0x1826] }], optionalServices: [0x1826, 0xFFB0]
     });
   } catch (e) { if (e.name !== 'NotFoundError') msg('Suche fehlgeschlagen: ' + e.message); return; }
   device.removeEventListener('gattserverdisconnected', onDisconnect);
@@ -389,6 +454,15 @@ async function connect() {
 async function setup() {
   const gatt = await device.gatt.connect();
   const s = await gatt.getPrimaryService(0x1826);
+  vendorTx = null; vendorOn = false;
+  try {
+    const f = await gatt.getPrimaryService(0xFFB0);
+    const rx = await f.getCharacteristic(0xFFB1);
+    rx.removeEventListener('characteristicvaluechanged', onVendor);
+    rx.addEventListener('characteristicvaluechanged', onVendor);
+    await rx.startNotifications();
+    vendorTx = await f.getCharacteristic(0xFFB2);
+  } catch (e) { log('Kein Herstellerkanal: ' + e.message); }
   const listen = async (uuid, fn) => {
     const c = await s.getCharacteristic(uuid);
     c.addEventListener('characteristicvaluechanged', fn);

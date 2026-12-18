@@ -1,13 +1,26 @@
 // Simuliertes Laufband für index.html?demo – ersetzt navigator.bluetooth, sendet nichts an echte Geräte.
 'use strict';
 (() => {
-  const sim = window.sim = { speed: 0, goal: 0, control: false, ignoreStops: 0, rejectStart: false, startMode: '', lock: null, unlocked: false, unlocks: [], pauseOnly: false, writes: [] };
+  const sim = window.sim = { speed: 0, goal: 0, control: false, ignoreStops: 0, rejectStart: false, startMode: '', lock: null, unlocked: false, unlocks: [], pauseOnly: false, vendor: false, vendorInit: 0, frames: [], writes: [] };
   const chars = {};
   class Char extends EventTarget {
     constructor(id) { super(); this.id = id; }
     async startNotifications() { return this; }
     async readValue() { return new DataView(new Uint8Array([100, 0, 88, 2, 10, 0]).buffer); } // 1,0 bis 6,0
     emit(bytes) { this.value = new DataView(new Uint8Array(bytes).buffer); this.dispatchEvent(new Event('characteristicvaluechanged')); }
+    get properties() { return { writeWithoutResponse: this.id === 0xFFB2 }; }
+    async writeValueWithoutResponse(b) {          // Herstellerkanal, ohne jede Antwort wie beim echten Band
+      if (sim.writing) throw new Error('GATT operation already in progress.');
+      sim.writing = true; await new Promise(r => setTimeout(r, 20)); sim.writing = false;
+      const f = [...b]; sim.frames.push(f);
+      if (String(f) === '136') { sim.vendorInit = 1; return; }
+      if (sim.vendorInit === 1 && String(f) === '7,0,0,0,0,44,9') { sim.vendorInit = 2; return; }
+      if (sim.vendorInit < 2 || f.length !== 9 || f[0] !== 0xFA || f[1] !== 0xEF) return;
+      if ((f.slice(2, 8).reduce((x, y) => x + y) & 255) !== f[8]) return;
+      if (f[7] === 0xF3) sim.remoteStart();
+      else if (f[7] === 0xF4) { if (sim.ignoreStops > 0) sim.ignoreStops--; else sim.halt(); }
+      else if (f[7] === 0x11 && sim.speed > 0) sim.goal = f[6] / 10;
+    }
     async writeValueWithResponse(b) {
       if (sim.writing) throw new Error('GATT operation already in progress.');
       sim.writing = true; await new Promise(r => setTimeout(r, 40)); sim.writing = false;
@@ -25,17 +38,17 @@
       setTimeout(() => this.emit([0x80, op, res]), 60);
     }
   }
-  const status = (...b) => setTimeout(() => chars[0x2ADA].emit(b), 30);
+  const status = (...b) => sim.vendor || setTimeout(() => chars[0x2ADA].emit(b), 30);
   sim.halt = () => { clearTimeout(sim.count); sim.goal = 0; status(2, 1); };
   sim.remoteStart = () => { sim.count = setTimeout(() => { sim.goal = 1; sim.speed = 0.5; status(4); }, 3000); };
   sim.remoteSpeed = v => { sim.goal = v; status(5, Math.round(v * 100) & 255, Math.round(v * 100) >> 8); };
-  for (const id of [0x2AD9, 0x2ADA, 0x2ACD, 0x2AD4, 0x2ACC, 'd18d2c10-c44c-11e8-a355-529269fb1459']) chars[id] = new Char(id);
+  for (const id of [0x2AD9, 0x2ADA, 0x2ACD, 0x2AD4, 0x2ACC, 0xFFB1, 0xFFB2, 'd18d2c10-c44c-11e8-a355-529269fb1459']) chars[id] = new Char(id);
 
   const device = new EventTarget();
   device.name = 'DEMO';
   let on = false;
   device.gatt = {
-    async connect() { on = true; sim.control = sim.unlocked = false; return { getPrimaryService: async () => ({ getCharacteristic: async id => chars[id] }) }; },
+    async connect() { on = true; sim.control = sim.unlocked = false; sim.vendorInit = 0; return { getPrimaryService: async u => { if (u === 0xFFB0 && !sim.vendor) throw new Error('No Services'); return { getCharacteristic: async id => chars[id] }; } }; },
     disconnect() { if (on) { on = false; device.dispatchEvent(new Event('gattserverdisconnected')); } }
   };
   setInterval(() => {
