@@ -22,24 +22,34 @@ button:focus-visible,input:focus-visible,summary:focus-visible{outline:3px solid
 .speed{text-align:center;padding:8px 0 4px}
 .speed b{display:block;font-size:clamp(5rem,30vw,8.5rem);line-height:1;font-variant-numeric:tabular-nums;letter-spacing:-.03em}
 .speed span{color:var(--mute)}
-.stats{display:grid;grid-template-columns:repeat(3,1fr);border-block:1px solid var(--line);margin:14px 0;text-align:center}
+.stats{display:grid;grid-template-columns:repeat(4,1fr);border-block:1px solid var(--line);margin:14px 0;text-align:center}
 .stats div{padding:12px 4px}
-.stats b{display:block;font-size:1.5rem;font-variant-numeric:tabular-nums}
-.stats span{color:var(--mute);font-size:.875rem}
+.stats b{display:block;font-size:1.3rem;font-variant-numeric:tabular-nums}
+.stats span{color:var(--mute);font-size:.8rem}
 .target{display:grid;grid-template-columns:1fr 1fr 1.5fr 1fr 1fr;gap:6px;align-items:center;text-align:center}
 .target button{padding:0;min-height:56px}
 .target b{font-size:1.75rem;font-variant-numeric:tabular-nums;display:block;line-height:1.1}
 .target span{font-size:.8rem;color:var(--mute)}
 .presets{display:grid;grid-template-columns:repeat(6,1fr);gap:6px;margin:8px 0 20px}
 .presets button{padding:0}
-.presets button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
 details{border-top:1px solid var(--line)}
 summary{padding:14px 0;font-weight:600;cursor:pointer}
 label{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:10px}
 input{width:100px;min-height:48px;text-align:right;border:1px solid var(--line);border-radius:10px;background:var(--card);padding:0 10px}
 p{margin:0 0 12px;color:var(--mute);font-size:.9rem}
-table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums;font-size:.9rem;margin-bottom:12px}
-td{padding:7px 0;border-bottom:1px solid var(--line);text-align:right}td:first-child{text-align:left}
+#version,#body{color:var(--mute);font-size:.8rem;font-weight:400}
+#update{width:100%;margin-bottom:12px}
+.seg{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+.nav{display:grid;grid-template-columns:48px 1fr 48px;align-items:center;text-align:center;margin-top:10px}
+.nav button{padding:0;font-size:1.5rem}
+.list{list-style:none;margin:0 0 12px;padding:0;font-variant-numeric:tabular-nums}
+.list li{display:grid;grid-template-columns:1.3fr 1.2fr .7fr auto;gap:8px;align-items:center;padding:8px 0;border-bottom:1px solid var(--line)}
+.list li.empty{display:block;color:var(--mute)}
+.list b,.list span{display:block}.list b{font-size:.95rem}.list span{color:var(--mute);font-size:.8rem}
+.list button{width:48px;padding:0}
+.actions{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:14px}
+#undo{width:100%;margin-bottom:8px}
 pre{font-size:12px;max-height:240px;overflow:auto;white-space:pre-wrap;background:var(--card);padding:10px;border-radius:10px}
 #bar{position:fixed;inset:auto 0 0;background:var(--bg);border-top:1px solid var(--line);padding:12px 16px calc(12px + env(safe-area-inset-bottom))}
 #bar>div{max-width:488px;margin:auto;display:flex;gap:10px}
@@ -49,13 +59,15 @@ pre{font-size:12px;max-height:240px;overflow:auto;white-space:pre-wrap;backgroun
 </style>
 </head>
 <body>
-<header><div id="status" role="status">Nicht verbunden</div><button id="connect">Verbinden</button></header>
+<header><div><div id="status" role="status">Nicht verbunden</div><small id="version"></small></div><button id="connect">Verbinden</button></header>
 <main>
+  <button id="update" hidden></button>
   <div id="msg" role="alert" hidden></div>
   <div class="speed"><b id="speed">0,0</b><span>km/h aktuell</span></div>
   <div class="stats">
     <div><b id="time">0:00</b><span>Zeit</span></div>
     <div><b id="dist">0,00</b><span>km</span></div>
+    <div><b id="steps">0</b><span>Schritte (ca.)</span></div>
     <div><b id="kcal">0</b><span>kcal (ca.)</span></div>
   </div>
   <div class="target">
@@ -64,24 +76,49 @@ pre{font-size:12px;max-height:240px;overflow:auto;white-space:pre-wrap;backgroun
     <button data-d="0.1">+0,1</button><button data-d="0.5">+0,5</button>
   </div>
   <div class="presets" id="presets"></div>
-  <details><summary>Gewicht und Steigung</summary>
-    <label>Gewicht (kg)<input id="weight" type="number" inputmode="decimal" min="30" max="200" step="0.5"></label>
-    <label>Steigung (%)<input id="grade" type="number" inputmode="decimal" min="0" max="15" step="0.5"></label>
-    <p>Die Kalorien sind eine grobe Schätzung aus Tempo, Gewicht und Steigung, inklusive Grundumsatz.</p>
+  <details><summary>Berichte</summary>
+    <div class="seg"><button data-period="day">Tag</button><button data-period="week">Woche</button><button data-period="month">Monat</button></div>
+    <div class="nav"><button id="rprev" aria-label="Zurück">‹</button><b id="rlabel" aria-live="polite"></b><button id="rnext" aria-label="Weiter">›</button></div>
+    <div class="stats">
+      <div><b id="rsteps">0</b><span>Schritte (ca.)</span></div>
+      <div><b id="rdist">0</b><span>km</span></div>
+      <div><b id="rkcal">0</b><span>kcal (ca.)</span></div>
+      <div><b id="rtime">0</b><span>Zeit</span></div>
+    </div>
+    <p id="rempty">Keine Einheiten in diesem Zeitraum.</p>
+    <ul id="rdays" class="list"></ul>
   </details>
-  <details><summary>Verlauf</summary><table id="history"></table><button id="fresh">Neue Einheit beginnen</button><p></p></details>
+  <details><summary>Verlauf</summary>
+    <button id="undo" hidden>Gelöscht. Rückgängig machen</button>
+    <ul id="history" class="list"></ul>
+    <div class="actions"><button id="more" hidden></button><button id="fresh">Neue Einheit beginnen</button></div>
+  </details>
+  <details><summary>Gewicht und Größe <span id="body"></span></summary>
+    <label>Gewicht (kg)<input id="weight" type="number" inputmode="decimal" min="30" max="200" step="0.5"></label>
+    <label>Körpergröße (cm)<input id="height" type="number" inputmode="numeric" min="120" max="220" step="1"></label>
+    <p>Kalorien und Schritte sind Schätzungen aus Tempo, Strecke, Gewicht und Größe. Änderungen gelten ab jetzt, gespeicherte Einheiten bleiben gleich.</p>
+  </details>
+  <details><summary>Sichern und Wiederherstellen</summary>
+    <p>Die Daten liegen nur in diesem Browser. Beim Import kommen fehlende Einheiten dazu, vorhandene bleiben unverändert.</p>
+    <div class="actions"><button id="export">Exportieren</button><button id="import">Importieren</button></div>
+    <input id="file" type="file" accept=".json,application/json" hidden>
+    <p id="io" role="status"></p>
+  </details>
   <details><summary>Protokoll</summary><pre id="log"></pre><button id="copy">Protokoll kopieren</button></details>
 </main>
 <div id="bar"><div><button id="start" disabled>START</button><button id="stop" disabled>STOPP</button></div></div>
 
 <script>
 'use strict';
+const VERSION = '1.5.0';         // bei jeder Veröffentlichung erhöhen
+const DEMO = new URLSearchParams(location.search).has('demo');
 const $ = id => document.getElementById(id);
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const de = (n, d = 1) => n.toFixed(d).replace('.', ',');
+const PREFIX = DEMO ? 'lbdemo.' : 'lb.';   // Demo-Daten nie mit echten mischen
 const store = {
-  get(k, d) { try { return JSON.parse(localStorage.getItem('lb.' + k)) ?? d; } catch { return d; } },
-  set(k, v) { try { localStorage.setItem('lb.' + k, JSON.stringify(v)); } catch {} }
+  get(k, d) { try { return JSON.parse(localStorage.getItem(PREFIX + k)) ?? d; } catch { return d; } },
+  set(k, v) { try { localStorage.setItem(PREFIX + k, JSON.stringify(v)); return true; } catch { return false; } }
 };
 
 // ---------- Zustand ----------
@@ -91,7 +128,6 @@ let unlockChar = null;           // Freischalt-Merkmal des Herstellers, falls vo
 let unlockCode = null;           // Code, mit dem dieses Band die Steuerung freigibt
 let vendorTx = null;             // Schreibkanal des Herstellerdienstes 0xFFB0, falls vorhanden
 let vendorOn = false;            // Steuerung läuft über 0xFFB0 statt über FTMS
-let incline = 0;                 // zuletzt gemeldete Steigung, wird unverändert mitgeschickt
 let controlOk = null;            // null = wird geprüft, true = steuerbar, false = gesperrt
 let device, ctrl, connected = false, userDisconnect = false;
 let speed = 0, lastData = 0;     // gemessenes Tempo
@@ -170,11 +206,11 @@ async function command(bytes, urgent = false) {
 // Diese Bänder sperren FTMS dauerhaft und lassen sich nur hierüber steuern.
 // Protokoll dokumentiert von github.com/JordanNewell/hnk-treadmill-remote (MIT).
 const V_INIT = [0x88], V_READY = [0x07, 0, 0, 0, 0, 0x2C, 0x09], V_PAUSE = [0x05, 0, 0, 0, 0, 0x2A, 0x07];
-const belt = (inc, spd, cmd) => [0xFA, 0xEF, 0x11, 0, inc, 0, spd, cmd, (0x11 + inc + spd + cmd) & 255];
+const belt = (spd, cmd) => [0xFA, 0xEF, 0x11, 0, 0, 0, spd, cmd, (0x11 + spd + cmd) & 255];
 function vendorFrame(b) {          // übersetzt unsere FTMS-Befehle
-  if (b[0] === 0x07) return belt(0, 0, 0xF3);
-  if (b[0] === 0x08) return b[1] === 2 ? V_PAUSE : belt(0, 0, 0xF4);
-  if (b[0] === 0x02) return belt(incline, Math.min(HARD_MAX * 10, Math.round((b[1] + b[2] * 256) / 10)), 0x11);
+  if (b[0] === 0x07) return belt(0, 0xF3);
+  if (b[0] === 0x08) return b[1] === 2 ? V_PAUSE : belt(0, 0xF4);
+  if (b[0] === 0x02) return belt(Math.min(HARD_MAX * 10, Math.round((b[1] + b[2] * 256) / 10)), 0x11);
   return null;
 }
 async function sendVendor(bytes) {
@@ -190,7 +226,6 @@ async function sendVendor(bytes) {
 const seen = {};
 function onVendor(e) {
   const v = e.target.value, t = v.byteLength > 2 && v.getUint8(0) === 0xFA ? v.getUint8(2) : -1;
-  if (t === 0x92 && v.byteLength > 6) incline = v.getUint8(4) <= 15 ? v.getUint8(4) : 0;
   const s = hex(v), k = seen[t] ||= { n: 0 };
   if (s !== k.last && (k.n < 5 || t === 0x91)) { log('← FFB1 ' + s); k.n++; }
   k.last = s;
@@ -504,35 +539,166 @@ async function onDisconnect() {
   render();
 }
 
-// ---------- Einheit, Strecke, Kalorien ----------
-let history = store.get('history', []), session = null, lastSave = 0;
-if (history[0] && Date.now() - history[0].end < 300000) session = history[0];
-
-function kcalPerMin(kmh) {         // ACSM-Formel fürs Gehen
-  const m = kmh * 1000 / 60, g = num('grade', 4) / 100;
-  return (0.1 * m + 1.8 * m * g + 3.5) * num('weight', 80) / 1000 * 5;
+// ---------- Einheit, Strecke, Kalorien, Schritte ----------
+// Eine Einheit: { begin, end, s (Sekunden), m (Meter), kcal, steps }.
+// Der Verlauf ist die einzige Datenquelle, Berichte werden immer daraus berechnet.
+const DEFAULTS = { weight: 80, height: 175 };
+const LIMITS = { weight: [30, 200], height: [120, 220] };
+function setting(id) {
+  const v = Number(store.get(id, null));
+  return v >= LIMITS[id][0] && v <= LIMITS[id][1] ? v : DEFAULTS[id];
 }
-function num(id, d) { const v = parseFloat($(id).value); return Number.isFinite(v) && v >= 0 ? v : d; }
+// ACSM-Formel fürs Gehen in der Ebene, inklusive Grundumsatz
+const kcalFor = (m, s) => (0.1 * m + 3.5 * s / 60) * setting('weight') / 1000 * 5;
+// Schrittlänge wächst mit Größe und Tempo: bei 1,75 m etwa 0,64 m (3 km/h) bis 0,76 m (5 km/h)
+const stepsFor = (m, kmh) => m / (setting('height') / 100 * (0.26 + 0.035 * kmh));
+
+function cleanEntry(h) {           // prüft Einträge aus Speicher und Import
+  if (!h || typeof h !== 'object') return null;
+  const ok = k => typeof h[k] === 'number' && Number.isFinite(h[k]) && h[k] >= 0;
+  if (!['begin', 'end', 's', 'm'].every(ok) || h.begin < 1e12 || h.begin > 8e15 || h.end > 8e15 || !h.s) return null;
+  const e = { begin: h.begin, end: h.end, s: h.s, m: h.m };
+  // Einträge ohne Schritte stammen aus Versionen, die 4 % Steigung eingerechnet hatten
+  e.steps = ok('steps') ? h.steps : stepsFor(h.m, h.m / h.s * 3.6);
+  e.kcal = ok('steps') && ok('kcal') ? h.kcal : kcalFor(h.m, h.s);
+  return e;
+}
+const sortHistory = () => history.sort((a, b) => b.begin - a.begin);
+const stored = store.get('history', []);
+let history = (Array.isArray(stored) ? stored : []).map(cleanEntry).filter(Boolean), session = null, lastSave = 0;
+sortHistory();
+if (history.length) store.set('history', history);
+if (history[0] && Math.abs(Date.now() - history[0].end) < 300000) session = history[0];
+
 function beginSession() {
-  if (!session || Date.now() - session.end > 300000) session = { begin: Date.now(), end: Date.now(), s: 0, m: 0, kcal: 0 };
+  if (!session || Date.now() - session.end > 300000) session = { begin: Date.now(), end: Date.now(), s: 0, m: 0, kcal: 0, steps: 0 };
 }
 function addToSession(kmh, sec) {
   if (!session) beginSession();
-  session.s += sec; session.m += kmh / 3.6 * sec; session.kcal += kcalPerMin(kmh) * sec / 60; session.end = Date.now();
+  const m = kmh / 3.6 * sec;
+  session.s += sec; session.m += m; session.kcal += kcalFor(m, sec); session.steps += stepsFor(m, kmh); session.end = Date.now();
   if (Date.now() - lastSave > 10000) saveSession();
 }
 function saveSession() {
   if (!session || session.m < 10) return;
   lastSave = Date.now();
-  history = [session, ...history.filter(h => h.begin !== session.begin)].slice(0, 100);
-  store.set('history', history); renderHistory();
+  if (!history.includes(session)) { history.push(session); sortHistory(); }
+  saveHistory();
+}
+function saveHistory() {
+  const ok = store.set('history', history);
+  if (!ok) log('Verlauf konnte nicht gespeichert werden');
+  renderHistory(); renderReport();
+  return ok;
 }
 const clock = s => { s = Math.floor(s); const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, x = String(s % 60).padStart(2, '0'); return h ? h + ':' + String(m).padStart(2, '0') + ':' + x : m + ':' + x; };
+const whole = n => Math.round(n).toLocaleString('de');
+const day = (d, o = { day: '2-digit', month: '2-digit' }) => new Date(d).toLocaleDateString('de', o);
+
+// ---------- Verlauf ----------
+let showAll = false, deleted = null;
+const row = (h, title, del) => `<li><div><b>${title}</b><span>${clock(h.s)}</span></div><div><b>${de(h.m / 1000, 2)} km</b><span>${whole(h.steps)} Schritte</span></div><div><b>${whole(h.kcal)}</b><span>kcal</span></div>${del}</li>`;
 function renderHistory() {
-  $('history').innerHTML = history.length ? history.slice(0, 30).map(h =>
-    `<tr><td>${new Date(h.begin).toLocaleDateString('de', { day: '2-digit', month: '2-digit' })}</td><td>${clock(h.s)}</td><td>${de(h.m / 1000, 2)} km</td><td>${Math.round(h.kcal)} kcal</td></tr>`).join('')
-    : '<tr><td>Noch keine Einheiten</td></tr>';
+  const list = showAll ? history : history.slice(0, 20);
+  $('history').innerHTML = list.map(h => {
+    const title = day(h.begin) + ' ' + new Date(h.begin).toLocaleTimeString('de', { hour: '2-digit', minute: '2-digit' });
+    return row(h, title, `<button data-del="${h.begin}" aria-label="Einheit vom ${title} löschen" ${h === session && speed > 0 ? 'disabled' : ''}>✕</button>`);
+  }).join('') || '<li class="empty">Noch keine Einheiten</li>';
+  $('more').hidden = showAll || history.length <= 20;
+  $('more').textContent = `Alle ${history.length} anzeigen`;
+  $('undo').hidden = !deleted;
 }
+$('history').onclick = e => {
+  const b = e.target.closest('[data-del]'); if (!b) return;
+  const h = history.find(x => x.begin === +b.dataset.del);
+  if (!h || (h === session && speed > 0)) return;
+  history = history.filter(x => x !== h);
+  if (h === session) session = null;
+  deleted = h; saveHistory(); render();
+};
+$('undo').onclick = () => {
+  if (deleted && !history.some(h => h.begin === deleted.begin)) { history.push(deleted); sortHistory(); }
+  deleted = null; saveHistory();
+};
+$('more').onclick = () => { showAll = true; renderHistory(); };
+
+// ---------- Berichte ----------
+let period = 'day', offset = 0;    // offset: 0 = aktuell, -1 = davor
+function periodStart(kind, off) {
+  const d = new Date(); d.setHours(0, 0, 0, 0);
+  if (kind === 'day') d.setDate(d.getDate() + off);
+  else if (kind === 'week') d.setDate(d.getDate() - (d.getDay() + 6) % 7 + 7 * off);   // Montag
+  else d.setMonth(d.getMonth() + off, 1);
+  return d;
+}
+function weekNumber(monday) {      // ISO-Kalenderwoche
+  const thu = new Date(monday); thu.setDate(thu.getDate() + 3);
+  const first = new Date(thu.getFullYear(), 0, 4); first.setDate(first.getDate() - (first.getDay() + 6) % 7 + 3);
+  return 1 + Math.round((thu - first) / 604800000);
+}
+const total = list => list.reduce((t, h) => ({ s: t.s + h.s, m: t.m + h.m, kcal: t.kcal + h.kcal, steps: t.steps + h.steps }), { s: 0, m: 0, kcal: 0, steps: 0 });
+function report(kind, off) {
+  const from = periodStart(kind, off), to = periodStart(kind, off + 1);
+  const entries = history.filter(h => h.begin >= +from && h.begin < +to), days = new Map();
+  for (const h of entries) { const k = new Date(h.begin).setHours(0, 0, 0, 0); days.set(k, [...(days.get(k) || []), h]); }
+  return { from, to, entries, sum: total(entries), days: [...days].sort((a, b) => b[0] - a[0]).map(([d, l]) => [d, total(l)]) };
+}
+function renderReport() {
+  const r = report(period, offset), last = new Date(r.to); last.setDate(last.getDate() - 1);
+  $('rlabel').textContent = period === 'day'
+    ? (offset === 0 ? 'Heute, ' : offset === -1 ? 'Gestern, ' : '') + day(r.from, { weekday: 'short', day: '2-digit', month: '2-digit', year: 'numeric' })
+    : period === 'week' ? `KW ${weekNumber(r.from)}, ${day(r.from)} bis ${day(last, { day: '2-digit', month: '2-digit', year: 'numeric' })}`
+    : day(r.from, { month: 'long', year: 'numeric' });
+  $('rsteps').textContent = whole(r.sum.steps); $('rdist').textContent = de(r.sum.m / 1000, 2);
+  $('rkcal').textContent = whole(r.sum.kcal); $('rtime').textContent = clock(r.sum.s);
+  $('rdays').innerHTML = period === 'day' ? '' : r.days.map(([d, t]) => row(t, day(d, { weekday: 'short', day: '2-digit', month: '2-digit' }), '')).join('');
+  $('rempty').hidden = r.entries.length > 0;
+  $('rnext').disabled = offset >= 0;
+  document.querySelectorAll('[data-period]').forEach(b => b.setAttribute('aria-pressed', b.dataset.period === period));
+}
+document.querySelectorAll('[data-period]').forEach(b => b.onclick = () => { period = b.dataset.period; offset = 0; renderReport(); });
+$('rprev').onclick = () => { offset--; renderReport(); };
+$('rnext').onclick = () => { offset = Math.min(0, offset + 1); renderReport(); };
+
+// ---------- Export und Import ----------
+const backup = () => ({ app: 'laufband', format: 1, version: VERSION, exported: new Date().toISOString(),
+  settings: { weight: setting('weight'), height: setting('height'), wish }, history });
+$('export').onclick = () => {
+  saveSession();
+  const d = new Date(), name = `laufband-${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}.json`;
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(backup(), null, 1)], { type: 'application/json' }));
+  a.download = name; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+  $('io').textContent = `${history.length} Einheiten exportiert (${name}).`;
+};
+function importBackup(text) {
+  let data; try { data = JSON.parse(text); } catch { return 'Das ist keine gültige Sicherungsdatei.'; }
+  if (data?.app !== 'laufband' || data.format !== 1 || !Array.isArray(data.history)) return 'Das ist keine Sicherung dieser App.';
+  // Einstellungen nur übernehmen, wenn auf diesem Gerät noch keine gesetzt sind
+  for (const id of ['weight', 'height']) {
+    const v = data.settings?.[id];
+    if (store.get(id, null) === null && typeof v === 'number' && v >= LIMITS[id][0] && v <= LIMITS[id][1]) store.set(id, v);
+  }
+  const w = data.settings?.wish;
+  if (store.get('wish', null) === null && typeof w === 'number' && Number.isFinite(w)) { wish = clamp(w); store.set('wish', wish); if (speed === 0 && !starting) target = wish; }
+  const byBegin = new Map(history.map(h => [h.begin, h]));
+  let added = 0, same = 0, bad = 0;
+  for (const raw of data.history) {
+    const h = cleanEntry(raw);
+    if (!h) bad++; else if (byBegin.has(h.begin)) same++; else { byBegin.set(h.begin, h); added++; }
+  }
+  history = [...byBegin.values()]; sortHistory();
+  const ok = saveHistory(); fillSettings(); render();
+  if (!ok) return 'Import nicht gespeichert: Der Speicher des Browsers ist voll oder gesperrt.';
+  return `${added} Einheiten importiert` + (same ? `, ${same} waren schon vorhanden` : '') + (bad ? `, ${bad} ungültige übersprungen` : '') + '.';
+}
+$('import').onclick = () => $('file').click();
+$('file').onchange = async () => {
+  const f = $('file').files[0]; if (!f) return;
+  try { $('io').textContent = importBackup(await f.text()); } catch (e) { $('io').textContent = 'Datei nicht lesbar: ' + e.message; }
+  $('file').value = '';
+};
 
 // ---------- Display anlassen ----------
 let lock = null;
@@ -554,7 +720,8 @@ function render() {
   $('tlabel').textContent = moving || starting ? 'Zieltempo' : 'Wunschtempo';
   $('time').textContent = clock(session?.s || 0);
   $('dist').textContent = de((session?.m || 0) / 1000, 2);
-  $('kcal').textContent = Math.round(session?.kcal || 0);
+  $('steps').textContent = whole(session?.steps || 0);
+  $('kcal').textContent = whole(session?.kcal || 0);
   document.querySelectorAll('[data-p]').forEach(b => b.setAttribute('aria-pressed', Math.abs(b.dataset.p - shown) < 0.01));
   document.querySelectorAll('[data-p],[data-d]').forEach(b => b.disabled = stopping || starting || (connected && !controlOk));
   const locked = connected && controlOk === false;
@@ -575,15 +742,40 @@ $('connect').onclick = () => {
   if (speed > 0 && !confirm('Das Band läuft noch und läuft nach dem Trennen weiter. Trotzdem trennen?')) return;
   userDisconnect = true; device.gatt.disconnect();
 };
-for (const [id, d] of [['weight', 80], ['grade', 4]]) {
-  $(id).value = store.get(id, d);
-  $(id).onchange = () => store.set(id, num(id, d));
+function fillSettings() {
+  for (const id of ['weight', 'height']) $(id).value = setting(id);
+  $('body').textContent = `${String(setting('weight')).replace('.', ',')} kg, ${setting('height')} cm`;
+}
+for (const id of ['weight', 'height']) {
+  $(id).oninput = () => {          // sofort speichern, nicht erst beim Verlassen des Felds
+    const v = parseFloat($(id).value);
+    if (!(v >= LIMITS[id][0] && v <= LIMITS[id][1])) return;
+    store.set(id, v);
+    $('body').textContent = `${String(setting('weight')).replace('.', ',')} kg, ${setting('height')} cm`;
+  };
+  $(id).onchange = fillSettings;   // ungültige Eingaben zurücksetzen
 }
 $('fresh').onclick = () => { saveSession(); session = null; if (speed > 0) beginSession(); render(); };
 $('copy').onclick = async () => { try { await navigator.clipboard.writeText(logLines.join('\n')); $('copy').textContent = 'Kopiert'; } catch { $('copy').textContent = 'Kopieren nicht möglich'; } setTimeout(() => $('copy').textContent = 'Protokoll kopieren', 2000); };
-renderHistory(); render();
+$('version').textContent = 'v' + VERSION;
+fillSettings(); renderHistory(); renderReport(); render();
+navigator.storage?.persist?.().catch(() => {});
 
-if (new URLSearchParams(location.search).has('demo')) {
+// Gibt es auf dem Server eine andere Version als die geladene?
+(async () => {
+  try {
+    const text = await (await fetch(location.pathname, { cache: 'no-store' })).text();
+    const online = text.match(/const VERSION = '([\d.]+)'/)?.[1];
+    if (!online || online === VERSION) return;
+    $('update').textContent = `Auf v${online} aktualisieren`; $('update').hidden = false;
+    $('update').onclick = () => {
+      if (speed > 0 || starting) return msg('Erst das Band stoppen, dann aktualisieren.');
+      saveSession(); const u = new URL(location.href); u.searchParams.set('v', online); location.replace(u);
+    };
+  } catch {}
+})();
+
+if (DEMO) {
   const s = document.createElement('script'); s.src = 'demo.js'; document.head.append(s);
 }
 </script>
