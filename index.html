@@ -87,6 +87,9 @@ const store = {
 // ---------- Zustand ----------
 const HARD_MAX = 6;              // km/h, Höchsttempo des Modells 3860
 const range = { min: 1, max: HARD_MAX };
+let unlockChar = null;           // Freischalt-Merkmal des Herstellers, falls vorhanden
+let unlockCode = null;           // Code, mit dem dieses Band die Steuerung freigibt
+let controlOk = null;            // null = wird geprüft, true = steuerbar, false = gesperrt
 let device, ctrl, connected = false, userDisconnect = false;
 let speed = 0, lastData = 0;     // gemessenes Tempo
 let wish = store.get('wish', 4); // Tempo für den nächsten Start
@@ -114,9 +117,9 @@ function msg(t, alarm = false) {
 let queue = [], pumping = false, pending = null;
 const RESULT = { 1: 'ok', 2: 'nicht unterstützt', 3: 'ungültiger Wert', 4: 'fehlgeschlagen', 5: 'keine Kontrolle' };
 
-function enqueue(bytes, urgent) {
+function enqueue(bytes, urgent, raw = false) {
   return new Promise(resolve => {
-    const job = { bytes, resolve };
+    const job = { bytes, raw, resolve };
     if (urgent) {
       queue.forEach(j => j.resolve(-1)); queue = [job];
       pending?.done(-1);
@@ -129,7 +132,7 @@ async function pump() {
   pumping = true;
   while (queue.length) {
     const job = queue.shift();
-    job.resolve(await transmit(job.bytes));
+    job.resolve(await (job.raw ? sendUnlock(job.bytes) : transmit(job.bytes)));
   }
   pumping = false;
 }
@@ -147,10 +150,59 @@ async function transmit(bytes) {
 }
 async function command(bytes, urgent = false) {
   let r = await enqueue(bytes, urgent);
-  if (r === 5) {
-    if (await enqueue([0x00], urgent) === 1) r = await enqueue(bytes, urgent);
+  if (r === 5) {                     // Kontrolle fehlt: freischalten, anfordern, einmal wiederholen
+    if (unlockCode && await enqueue(unlockCode, urgent, true) === -1) return -1;
+    const c = await enqueue([0x00], urgent);
+    if (c === -1) return -1;
+    if (c !== 5) r = await enqueue(bytes, urgent);
   }
   return r;
+}
+
+// ---------- Freischaltung ----------
+// Manche Bänder verweigern jede Steuerung, bis ein markenspezifischer Code an d18d2c10-… geht.
+// Bekannte Codes aus den Open-Source-Projekten qdomyos-zwift und walkingpad-controller:
+const UNLOCK_UUID = 'd18d2c10-c44c-11e8-a355-529269fb1459';
+const UNLOCK_CODES = [
+  ['YPOO', [0x01, 0x00, 0x00, 0x03, 0x08, 0x00, 0x02, 0x09]],
+  ['RENPHO', [0x01, 0x00, 0x01, 0x02, 0x05, 0x03, 0x04, 0x06]],
+  ['KingSmith', [0x01, 0x00, 0x0d, 0x00, 0x06, 0x0b, 0x0f, 0x0d]]
+];
+async function sendUnlock(bytes) {
+  if (!connected || !unlockChar) return 0;
+  try {
+    log('→ Code ' + bytes.map(b => b.toString(16).padStart(2, '0')).join(' '));
+    await unlockChar.writeValueWithResponse(new Uint8Array(bytes));
+    return 1;
+  } catch (e) { log('Code nicht angenommen: ' + e.message); return 0; }
+}
+// Fordert nur die Kontrolle an, bewegt das Band also nicht.
+async function obtainControl() {
+  controlOk = null; unlockCode = null; render();
+  const known = store.get('unlock', null);
+  const codes = [...UNLOCK_CODES].sort((a, b) => (b[0] === known) - (a[0] === known));
+  const tries = [['ohne Code', null], ...(unlockChar ? codes : [])];
+  for (let i = 0; i < tries.length && connected; i++) {
+    const [name, code] = tries[i];
+    if (code) {
+      const w = await enqueue(code, false, true);
+      if (w === -1) { i--; await sleep(200); continue; }
+      await sleep(400);              // das Band braucht kurz, bis der Code wirkt
+    }
+    const r = await enqueue([0x00]);
+    if (!connected) return;
+    if (r === -1) { i--; await sleep(200); continue; }   // STOPP ging vor
+    if (r !== 5) {
+      controlOk = true; unlockCode = code;
+      if (code) store.set('unlock', name);
+      log('Steuerung frei: ' + name + ' (' + (RESULT[r] || 'keine Antwort') + ')');
+      return render();
+    }
+    log('Weiter gesperrt: ' + name);
+  }
+  if (!connected) return;
+  controlOk = false; render();
+  msg('Das Laufband lässt keine Steuerung zu. START, Tempo und STOPP gehen NUR mit der Fernbedienung. Die Anzeige läuft trotzdem.');
 }
 function onControl(e) {
   const v = e.target.value; log('← Antwort ' + hex(v));
@@ -206,6 +258,7 @@ async function startBelt(my) {
     log('Startversuch: ' + name);
     let r;
     for (const bytes of steps) { r = await send(bytes); if (r === null) return null; }
+    if (r === 5) { log('Startversuch abgelehnt: keine Kontrolle'); return false; }
     const waitMs = r > 1 ? 300 : name === 'Tempo' ? 6000 : 15000;
     for (let t = Date.now(); Date.now() - t < waitMs && speed === 0;) {
       await sleep(100); if (my !== token) return null;
@@ -217,7 +270,7 @@ async function startBelt(my) {
 }
 
 async function start() {
-  if (!connected || speed > 0) return;
+  if (!connected || !controlOk || speed > 0) return;
   const my = ++token, goal = wish;
   msg(''); starting = true; stopping = false; ramping = false; target = goal; render();
   const ok = await startBelt(my);
@@ -237,16 +290,22 @@ async function stop() {
   starting = ramping = false; stopping = true; render();
   navigator.vibrate?.(80);
   const moved = speed > 0, began = Date.now();
-  let before = speed, tries = 0, sentAt = 0, warned = false;
+  let before = speed, tries = 0, sentAt = 0, warned = false, pause = false;
+  const alarm = () => {
+    if (!warned) { warned = true; msg('STOPP wirkt nicht! Fernbedienung oder Netzschalter benutzen!', true); }
+  };
   // So lange nachfassen, bis das Band nachweislich steht.
   while (my === token && connected) {
     const age = Date.now() - sentAt;
     const notSlowing = speed > 0 && speed > before - 0.2;
     if (tries === 0 || (age > 2000 && notSlowing)) {
-      if (tries >= 2 && !warned) { warned = true; msg('STOPP wirkt nicht! Fernbedienung oder Netzschalter benutzen!', true); }
+      if (tries >= 2) alarm();
       before = speed; tries++; sentAt = Date.now();
-      // jeder dritte Versuch als "Pause", falls das Gerät "Stopp" nicht kennt
-      await command([0x08, tries % 3 === 0 ? 2 : 1], true);
+      const r = await command([0x08, pause ? 2 : 1], true);
+      if (my !== token) return;
+      if (r === 5) alarm();                      // Befehl verweigert: sofort warnen
+      if (r > 1) sentAt -= 1700;                 // abgelehnt: gleich noch einmal versuchen
+      if (r > 1 || tries % 2 === 0) pause = !pause;  // manche Bänder nehmen nur "Pause" an
     } else if (age > 2000) { before = speed; sentAt = Date.now(); }
     if (my !== token) return;
     if (speed === 0 && (moved || Date.now() - began > 6000)) break;
@@ -261,7 +320,7 @@ async function stop() {
 function setTarget(v) {
   v = clamp(v);
   wish = v; store.set('wish', v);
-  if (connected && speed > 0 && !stopping) rampTo(v);
+  if (connected && controlOk && speed > 0 && !stopping) rampTo(v);
   else { if (!starting) target = v; render(); }
 }
 
@@ -322,7 +381,8 @@ async function connect() {
   device.addEventListener('gattserverdisconnected', onDisconnect);
   userDisconnect = false;
   $('connect').disabled = true; $('status').textContent = 'Verbinde …';
-  try { await setup(); msg(''); }
+  msg('');
+  try { await setup(); }
   catch (e) { log(e.message); device.gatt.disconnect(); msg('Verbindung fehlgeschlagen. Ist eine andere App (nRF Connect, Hersteller-App) noch verbunden?'); }
   $('connect').disabled = false; render();
 }
@@ -343,6 +403,7 @@ async function setup() {
   } catch (e) { log('Tempobereich nicht lesbar: ' + e.message); }
   try { log('Funktionen laut Gerät: ' + hex(await (await s.getCharacteristic(0x2ACC)).readValue())); }
   catch (e) { log('Funktionen nicht lesbar: ' + e.message); }
+  try { unlockChar = await s.getCharacteristic(UNLOCK_UUID); } catch { unlockChar = null; }
   const c = await listen(0x2AD9, onControl);
   try { await listen(0x2ADA, onStatus); } catch (e) { log('Kein Status: ' + e.message); }
   speed = 0; lastData = 0; firstData = true; lastSent = null;
@@ -350,8 +411,7 @@ async function setup() {
   ctrl = c; connected = true;
   wish = clamp(wish); if (speed === 0) target = wish;
   log('Verbunden mit ' + device.name);
-  render();
-  await command([0x00]);
+  await obtainControl();
 }
 async function onDisconnect() {
   const wasConnected = connected, wasMoving = speed > 0 || starting || stopping;
@@ -365,7 +425,7 @@ async function onDisconnect() {
     await sleep(2000);
     if (connected || userDisconnect) return;
     $('status').textContent = 'Verbinde neu …';
-    try { await setup(); msg('Wieder verbunden.'); return; } catch (e) { log(e.message); }
+    try { msg('Wieder verbunden.'); await setup(); return; } catch (e) { log(e.message); }
   }
   render();
 }
@@ -413,7 +473,7 @@ const PRESETS = [2, 3, 4, 4.5, 5, 6];
 $('presets').innerHTML = PRESETS.map(p => `<button data-p="${p}">${de(p, p % 1 ? 1 : 0)}</button>`).join('');
 function render() {
   const moving = speed > 0, shown = moving || starting ? target : wish;
-  $('status').textContent = !connected ? 'Nicht verbunden' : stopping ? 'Stoppt …' : starting ? 'Startet …' : ramping ? 'Passt Tempo an …' : moving ? 'Läuft' : 'Bereit';
+  $('status').textContent = !connected ? 'Nicht verbunden' : controlOk === null ? 'Prüfe Steuerung …' : !controlOk ? 'Nur Anzeige' : stopping ? 'Stoppt …' : starting ? 'Startet …' : ramping ? 'Passt Tempo an …' : moving ? 'Läuft' : 'Bereit';
   $('connect').textContent = connected ? 'Trennen' : 'Verbinden';
   $('speed').textContent = de(speed);
   $('target').textContent = de(shown);
@@ -422,11 +482,14 @@ function render() {
   $('dist').textContent = de((session?.m || 0) / 1000, 2);
   $('kcal').textContent = Math.round(session?.kcal || 0);
   document.querySelectorAll('[data-p]').forEach(b => b.setAttribute('aria-pressed', Math.abs(b.dataset.p - shown) < 0.01));
-  document.querySelectorAll('[data-p],[data-d]').forEach(b => b.disabled = stopping || starting);
-  $('start').hidden = moving || starting || stopping;
-  $('start').disabled = !connected;
+  document.querySelectorAll('[data-p],[data-d]').forEach(b => b.disabled = stopping || starting || (connected && !controlOk));
+  const locked = connected && controlOk === false;
+  $('start').hidden = locked || moving || starting || stopping;
+  $('start').disabled = !connected || !controlOk;
   $('start').textContent = 'START → ' + de(wish);
-  $('stop').disabled = !connected;
+  $('stop').disabled = !connected || locked;
+  $('stop').textContent = locked ? 'Stoppen nur mit Fernbedienung' : 'STOPP';
+  $('stop').style.fontSize = locked ? '1.2rem' : '';
 }
 document.querySelectorAll('[data-p]').forEach(b => b.onclick = () => setTarget(+b.dataset.p));
 document.querySelectorAll('[data-d]').forEach(b => b.onclick = () => setTarget((speed > 0 ? target : wish) + +b.dataset.d));
