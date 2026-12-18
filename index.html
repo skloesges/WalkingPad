@@ -190,18 +190,42 @@ async function rampTo(goal) {
   if (my === token) { ramping = false; render(); }
 }
 
+// Nicht jedes Band nimmt den Standard-Startbefehl direkt an. Daher der Reihe nach:
+// 1. Start, 2. Zurücksetzen + Start, 3. Tempo vorgeben (startet manche Geräte) + Start.
+// true = angenommen oder läuft schon, false = alles abgelehnt, null = abgebrochen (z. B. STOPP)
+async function startBelt(my) {
+  const send = async bytes => { const r = await command(bytes); return my === token ? r : null; };
+  const n = Math.round(range.min * 100);
+  const ways = [
+    ['Start', [[0x07]]],
+    ['Reset + Start', [[0x01], [0x00], [0x07]]],
+    ['Tempo', [[0x02, n & 255, n >> 8]]],
+    ['Tempo + Start', [[0x07]]]
+  ];
+  for (const [name, steps] of ways) {
+    log('Startversuch: ' + name);
+    let r;
+    for (const bytes of steps) { r = await send(bytes); if (r === null) return null; }
+    const waitMs = r > 1 ? 300 : name === 'Tempo' ? 6000 : 15000;
+    for (let t = Date.now(); Date.now() - t < waitMs && speed === 0;) {
+      await sleep(100); if (my !== token) return null;
+    }
+    if (speed > 0) { log('Startweg funktioniert: ' + name); return true; }
+    log('Startweg ohne Wirkung: ' + name + ' (' + (RESULT[r] || 'keine Antwort') + ')');
+  }
+  return false;
+}
+
 async function start() {
   if (!connected || speed > 0) return;
   const my = ++token, goal = wish;
   msg(''); starting = true; stopping = false; ramping = false; target = goal; render();
-  const r = await command([0x07]);
-  if (my !== token) return;
-  if (r > 1) {
+  const ok = await startBelt(my);
+  if (ok === null) return;
+  if (!ok) {
     starting = false; render();
-    return msg('Start per App wurde abgelehnt. Starte mit der Fernbedienung und tippe dann auf dein Tempo.');
+    return msg('Start per App hat nicht geklappt. Starte mit der Fernbedienung und tippe dann auf dein Tempo.');
   }
-  for (let i = 0; i < 75 && speed === 0; i++) { await sleep(200); if (my !== token) return; }
-  if (speed === 0) { starting = false; render(); return msg('Das Band ist nicht angelaufen. Starte es mit der Fernbedienung und tippe dann auf dein Tempo.'); }
   await sleep(1000);
   if (my !== token) return;
   if (speed === 0) { starting = false; render(); return; }
@@ -317,6 +341,8 @@ async function setup() {
     log('Tempobereich laut Gerät: ' + lo + ' bis ' + hi);
     if (lo > 0 && hi > lo && lo < HARD_MAX) { range.min = lo; range.max = Math.min(hi, HARD_MAX); }
   } catch (e) { log('Tempobereich nicht lesbar: ' + e.message); }
+  try { log('Funktionen laut Gerät: ' + hex(await (await s.getCharacteristic(0x2ACC)).readValue())); }
+  catch (e) { log('Funktionen nicht lesbar: ' + e.message); }
   const c = await listen(0x2AD9, onControl);
   try { await listen(0x2ADA, onStatus); } catch (e) { log('Kein Status: ' + e.message); }
   speed = 0; lastData = 0; firstData = true; lastSent = null;
