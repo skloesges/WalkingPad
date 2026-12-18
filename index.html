@@ -1,0 +1,428 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Laufband</title>
+<style>
+:root{--bg:#eef1ec;--card:#fff;--ink:#14201a;--mute:#56645c;--line:#cfd7d0;--go:#0a6a4c;--stop:#c3161c;--warn:#8a4b00;--warnbg:#ffe9c7}
+@media(prefers-color-scheme:dark){:root{--bg:#101613;--card:#1a231e;--ink:#eef4ef;--mute:#a3b3a9;--line:#34423a;--go:#17845f;--stop:#d8262c;--warn:#ffd28a;--warnbg:#3b2a0c}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.4 system-ui,sans-serif;padding-bottom:150px}
+main,header{max-width:520px;margin:0 auto;padding:12px 16px}
+header{display:flex;justify-content:space-between;align-items:center;gap:12px}
+button,input{font:inherit;color:inherit}
+button{border:1px solid var(--line);background:var(--card);border-radius:12px;min-height:48px;padding:0 14px;font-weight:600;cursor:pointer;touch-action:manipulation}
+button:disabled{opacity:.4;cursor:default}
+button:focus-visible,input:focus-visible,summary:focus-visible{outline:3px solid var(--go);outline-offset:2px}
+#status{font-weight:600}
+#msg{background:var(--warnbg);color:var(--warn);border-radius:12px;padding:12px 14px;font-weight:600;margin-bottom:12px}
+#msg.alarm{background:var(--stop);color:#fff;font-size:1.2rem}
+[hidden]{display:none!important}
+.speed{text-align:center;padding:8px 0 4px}
+.speed b{display:block;font-size:clamp(5rem,30vw,8.5rem);line-height:1;font-variant-numeric:tabular-nums;letter-spacing:-.03em}
+.speed span{color:var(--mute)}
+.stats{display:grid;grid-template-columns:repeat(3,1fr);border-block:1px solid var(--line);margin:14px 0;text-align:center}
+.stats div{padding:12px 4px}
+.stats b{display:block;font-size:1.5rem;font-variant-numeric:tabular-nums}
+.stats span{color:var(--mute);font-size:.875rem}
+.target{display:grid;grid-template-columns:1fr 1fr 1.5fr 1fr 1fr;gap:6px;align-items:center;text-align:center}
+.target button{padding:0;min-height:56px}
+.target b{font-size:1.75rem;font-variant-numeric:tabular-nums;display:block;line-height:1.1}
+.target span{font-size:.8rem;color:var(--mute)}
+.presets{display:grid;grid-template-columns:repeat(6,1fr);gap:6px;margin:8px 0 20px}
+.presets button{padding:0}
+.presets button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+details{border-top:1px solid var(--line)}
+summary{padding:14px 0;font-weight:600;cursor:pointer}
+label{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:10px}
+input{width:100px;min-height:48px;text-align:right;border:1px solid var(--line);border-radius:10px;background:var(--card);padding:0 10px}
+p{margin:0 0 12px;color:var(--mute);font-size:.9rem}
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums;font-size:.9rem;margin-bottom:12px}
+td{padding:7px 0;border-bottom:1px solid var(--line);text-align:right}td:first-child{text-align:left}
+pre{font-size:12px;max-height:240px;overflow:auto;white-space:pre-wrap;background:var(--card);padding:10px;border-radius:10px}
+#bar{position:fixed;inset:auto 0 0;background:var(--bg);border-top:1px solid var(--line);padding:12px 16px calc(12px + env(safe-area-inset-bottom))}
+#bar>div{max-width:488px;margin:auto;display:flex;gap:10px}
+#bar button{min-height:96px;font-size:1.2rem;flex:1;color:#fff;border:0}
+#start{background:var(--go)}
+#bar #stop{background:var(--stop);font-size:2rem;font-weight:800;letter-spacing:.04em}
+</style>
+</head>
+<body>
+<header><div id="status" role="status">Nicht verbunden</div><button id="connect">Verbinden</button></header>
+<main>
+  <div id="msg" role="alert" hidden></div>
+  <div class="speed"><b id="speed">0,0</b><span>km/h aktuell</span></div>
+  <div class="stats">
+    <div><b id="time">0:00</b><span>Zeit</span></div>
+    <div><b id="dist">0,00</b><span>km</span></div>
+    <div><b id="kcal">0</b><span>kcal (ca.)</span></div>
+  </div>
+  <div class="target">
+    <button data-d="-0.5">−0,5</button><button data-d="-0.1">−0,1</button>
+    <div><b id="target">4,0</b><span id="tlabel">Wunschtempo</span></div>
+    <button data-d="0.1">+0,1</button><button data-d="0.5">+0,5</button>
+  </div>
+  <div class="presets" id="presets"></div>
+  <details><summary>Gewicht und Steigung</summary>
+    <label>Gewicht (kg)<input id="weight" type="number" inputmode="decimal" min="30" max="200" step="0.5"></label>
+    <label>Steigung (%)<input id="grade" type="number" inputmode="decimal" min="0" max="15" step="0.5"></label>
+    <p>Die Kalorien sind eine grobe Schätzung aus Tempo, Gewicht und Steigung, inklusive Grundumsatz.</p>
+  </details>
+  <details><summary>Verlauf</summary><table id="history"></table><button id="fresh">Neue Einheit beginnen</button><p></p></details>
+  <details><summary>Protokoll</summary><pre id="log"></pre><button id="copy">Protokoll kopieren</button></details>
+</main>
+<div id="bar"><div><button id="start" disabled>START</button><button id="stop" disabled>STOPP</button></div></div>
+
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const de = (n, d = 1) => n.toFixed(d).replace('.', ',');
+const store = {
+  get(k, d) { try { return JSON.parse(localStorage.getItem('lb.' + k)) ?? d; } catch { return d; } },
+  set(k, v) { try { localStorage.setItem('lb.' + k, JSON.stringify(v)); } catch {} }
+};
+
+// ---------- Zustand ----------
+const HARD_MAX = 6;              // km/h, Höchsttempo des Modells 3860
+const range = { min: 1, max: HARD_MAX };
+let device, ctrl, connected = false, userDisconnect = false;
+let speed = 0, lastData = 0;     // gemessenes Tempo
+let wish = store.get('wish', 4); // Tempo für den nächsten Start
+let target = wish;               // aktuelles Ziel, während das Band läuft
+let lastSent = null, mismatchSince = 0;
+let token = 0;                   // jede neue Aktion macht ältere Abläufe ungültig
+let ramping = false, starting = false, stopping = false;
+
+const logLines = [];
+function log(t) {
+  logLines.push(new Date().toLocaleTimeString('de') + ' ' + t);
+  if (logLines.length > 400) logLines.shift();
+  $('log').textContent = logLines.slice(-120).join('\n');
+}
+const hex = v => [...new Uint8Array(v.buffer, v.byteOffset, v.byteLength)].map(b => b.toString(16).padStart(2, '0')).join(' ');
+function msg(t, alarm = false) {
+  $('msg').hidden = !t; $('msg').textContent = t || ''; $('msg').className = alarm ? 'alarm' : '';
+  if (t) log('Hinweis: ' + t);
+  if (alarm) navigator.vibrate?.([300, 100, 300]);
+}
+
+// ---------- Befehle (Fitness Machine Control Point) ----------
+// Bluetooth erlaubt nur einen Schreibvorgang gleichzeitig, daher eine Warteschlange.
+// STOPP leert sie und beendet das Warten auf die Antwort des laufenden Befehls.
+let queue = [], pumping = false, pending = null;
+const RESULT = { 1: 'ok', 2: 'nicht unterstützt', 3: 'ungültiger Wert', 4: 'fehlgeschlagen', 5: 'keine Kontrolle' };
+
+function enqueue(bytes, urgent) {
+  return new Promise(resolve => {
+    const job = { bytes, resolve };
+    if (urgent) {
+      queue.forEach(j => j.resolve(-1)); queue = [job];
+      pending?.done(-1);
+    } else queue.push(job);
+    pump();
+  });
+}
+async function pump() {
+  if (pumping) return;
+  pumping = true;
+  while (queue.length) {
+    const job = queue.shift();
+    job.resolve(await transmit(job.bytes));
+  }
+  pumping = false;
+}
+async function transmit(bytes) {
+  if (!connected || !ctrl) return 0;
+  let timer;
+  const answer = new Promise(r => { pending = { op: bytes[0], done: r }; });
+  try {
+    log('→ ' + bytes.map(b => b.toString(16).padStart(2, '0')).join(' '));
+    await ctrl.writeValueWithResponse(new Uint8Array(bytes));
+    timer = setTimeout(() => pending?.done(0), 1500);
+    return await answer;             // 1 = ok, 0 = keine Antwort, -1 = verdrängt
+  } catch (e) { log('Sendefehler: ' + e.message); return 0; }
+  finally { clearTimeout(timer); pending = null; }
+}
+async function command(bytes, urgent = false) {
+  let r = await enqueue(bytes, urgent);
+  if (r === 5) {
+    if (await enqueue([0x00], urgent) === 1) r = await enqueue(bytes, urgent);
+  }
+  return r;
+}
+function onControl(e) {
+  const v = e.target.value; log('← Antwort ' + hex(v));
+  if (v.byteLength >= 3 && v.getUint8(0) === 0x80 && pending?.op === v.getUint8(1)) {
+    const r = v.getUint8(2);
+    if (r !== 1) log('   ' + (RESULT[r] || 'Code ' + r));
+    pending.done(r);
+  }
+}
+
+// ---------- Abläufe ----------
+const clamp = v => Math.round(Math.min(range.max, Math.max(range.min, v)) * 10) / 10;
+
+async function sendSpeed(kmh, my) {
+  const n = Math.round(kmh * 100);
+  lastSent = kmh;
+  const r = await command([0x02, n & 255, n >> 8]);
+  if (my === token && r > 1) { msg('Das Laufband hat das Tempo nicht angenommen (' + (RESULT[r] || r) + ').'); return false; }
+  return my === token;
+}
+
+// Schneller wird es in Schritten von 0,5 km/h, langsamer sofort.
+async function rampTo(goal) {
+  const my = ++token;
+  starting = false; ramping = true; target = goal; mismatchSince = 0; render();
+  let current = speed, peak = speed;
+  while (my === token) {
+    const next = goal > current + 0.5 ? Math.round((current + 0.5) * 10) / 10 : goal;
+    if (!await sendSpeed(next, my)) break;
+    current = next;
+    if (next === goal) break;
+    await sleep(1500);
+    if (my !== token) return;
+    if (speed === 0 || speed < peak - 0.3) { log('Tempo wurde am Gerät verringert, Hochfahren beendet'); target = speed; break; }
+    peak = Math.max(peak, speed);
+  }
+  if (my === token) { ramping = false; render(); }
+}
+
+async function start() {
+  if (!connected || speed > 0) return;
+  const my = ++token, goal = wish;
+  msg(''); starting = true; stopping = false; ramping = false; target = goal; render();
+  const r = await command([0x07]);
+  if (my !== token) return;
+  if (r > 1) {
+    starting = false; render();
+    return msg('Start per App wurde abgelehnt. Starte mit der Fernbedienung und tippe dann auf dein Tempo.');
+  }
+  for (let i = 0; i < 75 && speed === 0; i++) { await sleep(200); if (my !== token) return; }
+  if (speed === 0) { starting = false; render(); return msg('Das Band ist nicht angelaufen. Starte es mit der Fernbedienung und tippe dann auf dein Tempo.'); }
+  await sleep(1000);
+  if (my !== token) return;
+  if (speed === 0) { starting = false; render(); return; }
+  rampTo(goal);
+}
+
+async function stop() {
+  const my = ++token;
+  starting = ramping = false; stopping = true; render();
+  navigator.vibrate?.(80);
+  const moved = speed > 0, began = Date.now();
+  let before = speed, tries = 0, sentAt = 0, warned = false;
+  // So lange nachfassen, bis das Band nachweislich steht.
+  while (my === token && connected) {
+    const age = Date.now() - sentAt;
+    const notSlowing = speed > 0 && speed > before - 0.2;
+    if (tries === 0 || (age > 2000 && notSlowing)) {
+      if (tries >= 2 && !warned) { warned = true; msg('STOPP wirkt nicht! Fernbedienung oder Netzschalter benutzen!', true); }
+      before = speed; tries++; sentAt = Date.now();
+      // jeder dritte Versuch als "Pause", falls das Gerät "Stopp" nicht kennt
+      await command([0x08, tries % 3 === 0 ? 2 : 1], true);
+    } else if (age > 2000) { before = speed; sentAt = Date.now(); }
+    if (my !== token) return;
+    if (speed === 0 && (moved || Date.now() - began > 6000)) break;
+    await sleep(200);
+  }
+  if (my !== token) return;
+  stopping = false;
+  if (connected) { if (warned) msg(''); saveSession(); }
+  render();
+}
+
+function setTarget(v) {
+  v = clamp(v);
+  wish = v; store.set('wish', v);
+  if (connected && speed > 0 && !stopping) rampTo(v);
+  else { if (!starting) target = v; render(); }
+}
+
+// ---------- Daten vom Laufband ----------
+function parseTreadmill(v) {
+  const flags = v.getUint16(0, true), out = {};
+  let p = 2;
+  if (!(flags & 1)) { out.speed = v.getUint16(p, true) / 100; p += 2; }
+  if (flags & 2) p += 2;
+  if (flags & 4) out.distance = v.getUint16(p, true) + (v.getUint8(p + 2) << 16);
+  return out;
+}
+let firstData = true;
+function onTreadmill(e) {
+  const v = e.target.value;
+  let d; try { d = parseTreadmill(v); } catch { return log('Unlesbare Daten: ' + hex(v)); }
+  if (firstData) { log('← Daten ' + hex(v)); firstData = false; }
+  if (d.speed === undefined) return;
+  const now = Date.now();
+  if (lastData && speed > 0) addToSession(speed, Math.min((now - lastData) / 1000, 10));
+  lastData = now;
+  if (d.speed !== speed) log('Tempo ' + de(d.speed, 2));
+  const was = speed; speed = d.speed;
+  if (was === 0 && speed > 0) { beginSession(); keepAwake(); if (!starting && !ramping) target = speed; }
+  if (was > 0 && speed === 0) {
+    if (!stopping) { token++; ramping = starting = false; }  // am Gerät gestoppt: nichts mehr senden
+    target = wish; saveSession();
+  }
+  // Mit der Fernbedienung geändert? Nach 4 s das echte Tempo übernehmen.
+  if (speed > 0 && !ramping && !starting && !stopping && Math.abs(speed - target) > 0.15) {
+    if (speed !== was || !mismatchSince) mismatchSince = now;
+    else if (now - mismatchSince > 4000) { target = speed; mismatchSince = 0; }
+  } else mismatchSince = 0;
+  render();
+}
+function onStatus(e) {
+  const v = e.target.value; log('← Status ' + hex(v));
+  const op = v.getUint8(0);
+  if ((op === 0x02 || op === 0x03) && !stopping) {
+    token++; starting = ramping = false; render();
+  } else if (op === 0x05 && v.byteLength >= 3 && !stopping) {
+    const t = v.getUint16(1, true) / 100;
+    if (lastSent === null || Math.abs(t - lastSent) > 0.05) {
+      if (!starting) { token++; ramping = false; if (t > 0) target = t; render(); }
+    }
+  }
+}
+
+// ---------- Verbindung ----------
+async function connect() {
+  if (!navigator.bluetooth) return msg('Dieser Browser kann kein Bluetooth. Öffne die Seite in Chrome auf Android über eine https-Adresse.');
+  try {
+    device = await navigator.bluetooth.requestDevice({
+      filters: [{ namePrefix: 'LJJ' }, { services: [0x1826] }], optionalServices: [0x1826]
+    });
+  } catch (e) { if (e.name !== 'NotFoundError') msg('Suche fehlgeschlagen: ' + e.message); return; }
+  device.removeEventListener('gattserverdisconnected', onDisconnect);
+  device.addEventListener('gattserverdisconnected', onDisconnect);
+  userDisconnect = false;
+  $('connect').disabled = true; $('status').textContent = 'Verbinde …';
+  try { await setup(); msg(''); }
+  catch (e) { log(e.message); device.gatt.disconnect(); msg('Verbindung fehlgeschlagen. Ist eine andere App (nRF Connect, Hersteller-App) noch verbunden?'); }
+  $('connect').disabled = false; render();
+}
+async function setup() {
+  const gatt = await device.gatt.connect();
+  const s = await gatt.getPrimaryService(0x1826);
+  const listen = async (uuid, fn) => {
+    const c = await s.getCharacteristic(uuid);
+    c.addEventListener('characteristicvaluechanged', fn);
+    await c.startNotifications();
+    return c;
+  };
+  try {
+    const v = await (await s.getCharacteristic(0x2AD4)).readValue();
+    const lo = v.getUint16(0, true) / 100, hi = v.getUint16(2, true) / 100;
+    log('Tempobereich laut Gerät: ' + lo + ' bis ' + hi);
+    if (lo > 0 && hi > lo && lo < HARD_MAX) { range.min = lo; range.max = Math.min(hi, HARD_MAX); }
+  } catch (e) { log('Tempobereich nicht lesbar: ' + e.message); }
+  const c = await listen(0x2AD9, onControl);
+  try { await listen(0x2ADA, onStatus); } catch (e) { log('Kein Status: ' + e.message); }
+  speed = 0; lastData = 0; firstData = true; lastSent = null;
+  await listen(0x2ACD, onTreadmill);
+  ctrl = c; connected = true;
+  wish = clamp(wish); if (speed === 0) target = wish;
+  log('Verbunden mit ' + device.name);
+  render();
+  await command([0x00]);
+}
+async function onDisconnect() {
+  const wasConnected = connected, wasMoving = speed > 0 || starting || stopping;
+  token++; connected = false; ctrl = null;
+  starting = ramping = stopping = false;
+  queue.forEach(j => j.resolve(0)); queue = []; pending?.done(0);
+  speed = 0; lastData = 0; saveSession(); log('Verbindung getrennt'); render();
+  if (userDisconnect || !wasConnected) return;
+  msg(wasMoving ? 'Verbindung weg! Das Band läuft eventuell weiter: Fernbedienung benutzen!' : 'Verbindung verloren.', wasMoving);
+  for (let i = 0; i < 10 && !connected && !userDisconnect; i++) {
+    await sleep(2000);
+    if (connected || userDisconnect) return;
+    $('status').textContent = 'Verbinde neu …';
+    try { await setup(); msg('Wieder verbunden.'); return; } catch (e) { log(e.message); }
+  }
+  render();
+}
+
+// ---------- Einheit, Strecke, Kalorien ----------
+let history = store.get('history', []), session = null, lastSave = 0;
+if (history[0] && Date.now() - history[0].end < 300000) session = history[0];
+
+function kcalPerMin(kmh) {         // ACSM-Formel fürs Gehen
+  const m = kmh * 1000 / 60, g = num('grade', 4) / 100;
+  return (0.1 * m + 1.8 * m * g + 3.5) * num('weight', 80) / 1000 * 5;
+}
+function num(id, d) { const v = parseFloat($(id).value); return Number.isFinite(v) && v >= 0 ? v : d; }
+function beginSession() {
+  if (!session || Date.now() - session.end > 300000) session = { begin: Date.now(), end: Date.now(), s: 0, m: 0, kcal: 0 };
+}
+function addToSession(kmh, sec) {
+  if (!session) beginSession();
+  session.s += sec; session.m += kmh / 3.6 * sec; session.kcal += kcalPerMin(kmh) * sec / 60; session.end = Date.now();
+  if (Date.now() - lastSave > 10000) saveSession();
+}
+function saveSession() {
+  if (!session || session.m < 10) return;
+  lastSave = Date.now();
+  history = [session, ...history.filter(h => h.begin !== session.begin)].slice(0, 100);
+  store.set('history', history); renderHistory();
+}
+const clock = s => { s = Math.floor(s); const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, x = String(s % 60).padStart(2, '0'); return h ? h + ':' + String(m).padStart(2, '0') + ':' + x : m + ':' + x; };
+function renderHistory() {
+  $('history').innerHTML = history.length ? history.slice(0, 30).map(h =>
+    `<tr><td>${new Date(h.begin).toLocaleDateString('de', { day: '2-digit', month: '2-digit' })}</td><td>${clock(h.s)}</td><td>${de(h.m / 1000, 2)} km</td><td>${Math.round(h.kcal)} kcal</td></tr>`).join('')
+    : '<tr><td>Noch keine Einheiten</td></tr>';
+}
+
+// ---------- Display anlassen ----------
+let lock = null;
+async function keepAwake() {
+  if (lock || document.hidden || !connected) return;
+  try { lock = await navigator.wakeLock.request('screen'); lock.addEventListener('release', () => lock = null); } catch {}
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden) keepAwake(); else saveSession(); });
+
+// ---------- Oberfläche ----------
+const PRESETS = [2, 3, 4, 4.5, 5, 6];
+$('presets').innerHTML = PRESETS.map(p => `<button data-p="${p}">${de(p, p % 1 ? 1 : 0)}</button>`).join('');
+function render() {
+  const moving = speed > 0, shown = moving || starting ? target : wish;
+  $('status').textContent = !connected ? 'Nicht verbunden' : stopping ? 'Stoppt …' : starting ? 'Startet …' : ramping ? 'Passt Tempo an …' : moving ? 'Läuft' : 'Bereit';
+  $('connect').textContent = connected ? 'Trennen' : 'Verbinden';
+  $('speed').textContent = de(speed);
+  $('target').textContent = de(shown);
+  $('tlabel').textContent = moving || starting ? 'Zieltempo' : 'Wunschtempo';
+  $('time').textContent = clock(session?.s || 0);
+  $('dist').textContent = de((session?.m || 0) / 1000, 2);
+  $('kcal').textContent = Math.round(session?.kcal || 0);
+  document.querySelectorAll('[data-p]').forEach(b => b.setAttribute('aria-pressed', Math.abs(b.dataset.p - shown) < 0.01));
+  document.querySelectorAll('[data-p],[data-d]').forEach(b => b.disabled = stopping || starting);
+  $('start').hidden = moving || starting || stopping;
+  $('start').disabled = !connected;
+  $('start').textContent = 'START → ' + de(wish);
+  $('stop').disabled = !connected;
+}
+document.querySelectorAll('[data-p]').forEach(b => b.onclick = () => setTarget(+b.dataset.p));
+document.querySelectorAll('[data-d]').forEach(b => b.onclick = () => setTarget((speed > 0 ? target : wish) + +b.dataset.d));
+$('start').onclick = start;
+$('stop').addEventListener('pointerdown', stop);             // reagiert schon beim Berühren
+$('stop').addEventListener('click', e => { if (e.detail === 0) stop(); }); // Tastatur
+$('connect').onclick = () => {
+  if (!connected) return connect();
+  if (speed > 0 && !confirm('Das Band läuft noch und läuft nach dem Trennen weiter. Trotzdem trennen?')) return;
+  userDisconnect = true; device.gatt.disconnect();
+};
+for (const [id, d] of [['weight', 80], ['grade', 4]]) {
+  $(id).value = store.get(id, d);
+  $(id).onchange = () => store.set(id, num(id, d));
+}
+$('fresh').onclick = () => { saveSession(); session = null; if (speed > 0) beginSession(); render(); };
+$('copy').onclick = async () => { try { await navigator.clipboard.writeText(logLines.join('\n')); $('copy').textContent = 'Kopiert'; } catch { $('copy').textContent = 'Kopieren nicht möglich'; } setTimeout(() => $('copy').textContent = 'Protokoll kopieren', 2000); };
+renderHistory(); render();
+
+if (new URLSearchParams(location.search).has('demo')) {
+  const s = document.createElement('script'); s.src = 'demo.js'; document.head.append(s);
+}
+</script>
+</body>
+</html>
